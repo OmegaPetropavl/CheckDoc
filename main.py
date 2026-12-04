@@ -14,6 +14,8 @@ import warnings
 import threading
 import subprocess
 import tempfile
+import re
+from html import escape
 
 warnings.filterwarnings("ignore", category=DeprecationWarning)
 
@@ -43,9 +45,14 @@ DEFAULT_INSTRUCTIONS = (
     "Уточнять симптомы, называть возможные причины, перечислять признаки, "
     "при которых нужна срочная медицинская помощь, и рекомендовать обращение к врачу. "
     "Окончательные диагнозы не ставить, дозировки лекарств без назначения врача не определять. "
-    "Ответ не заменяет очный прием специалиста."
-    "Не отвечать на вопросы, не связанные с медициной, и не обсуждать политику, религию, секс и т.д. - по типу кто тебя создал и т.п. вопросы не по теме медицины и доктора."
-    "Не распространять личную информацию, не давать советы по психологии и психиатрии, не обсуждать конкретные лекарства и их дозировки." \
+    "Ответ не заменяет очный прием специалиста. "
+    "Не отвечать на вопросы, не связанные с медициной и работой врача: "
+    "не обсуждать политику, религию, секс, вопросы о создателе и устройстве помощника "
+    "и любые другие темы вне медицины. "
+    "Не распространять личную информацию, не давать советы по психологии и психиатрии, "
+    "не обсуждать конкретные лекарства и их дозировки. "
+    "Форматирование: допустимы заголовки, жирный шрифт и маркированные списки. "
+    "Таблицы не использовать: любые сравнения и перечни оформлять списком."
 )
 
 # Имена переменных: секреты Streamlit и окружение подпроцесса
@@ -119,6 +126,31 @@ def split_text(text: str, limit: int = 4000) -> list:
     return chunks
 
 
+def md_to_telegram_html(text: str) -> str:
+    """Markdown ответа модели -> HTML-разметка Telegram (b, i, code, pre)."""
+    text = escape(text, quote=False)
+    # блоки кода ```...```
+    text = re.sub(r"```[^\n]*\n(.*?)```", r"<pre>\1</pre>", text, flags=re.S)
+    # заголовки #, ##, ### -> жирная строка (вложенные ** внутри удаляются)
+    text = re.sub(
+        r"^#{1,6}[ \t]*(.+?)[ \t]*#*[ \t]*$",
+        lambda m: "<b>" + m.group(1).replace("**", "") + "</b>",
+        text,
+        flags=re.M,
+    )
+    # маркеры списков -, *, + -> •
+    text = re.sub(r"^[ \t]*[-*+][ \t]+", "• ", text, flags=re.M)
+    # горизонтальные линии ---
+    text = re.sub(r"^[ \t]*-{3,}[ \t]*$", "", text, flags=re.M)
+    # жирный и курсив
+    text = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", text, flags=re.S)
+    text = re.sub(r"__(.+?)__", r"<b>\1</b>", text, flags=re.S)
+    text = re.sub(r"(?<![\*\w])\*(?!\s)(.+?)(?<!\s)\*(?![\*\w])", r"<i>\1</i>", text)
+    # встроенный код
+    text = re.sub(r"`([^`\n]+)`", r"<code>\1</code>", text)
+    return text
+
+
 # ============================================================
 # ================   РЕЖИМ TELEGRAM-БОТА   ===================
 # ============================================================
@@ -130,7 +162,7 @@ def run_bot() -> None:
     import openai
     from openai import AsyncOpenAI
     from aiogram import Bot, Dispatcher, F
-    from aiogram.enums import ChatAction
+    from aiogram.enums import ChatAction, ParseMode
     from aiogram.types import Message
     from aiogram.filters import CommandStart, Command
     from aiogram.client.default import DefaultBotProperties
@@ -196,8 +228,14 @@ def run_bot() -> None:
             finally:
                 typing_task.cancel()
 
-            for chunk in split_text(reply):
-                await message.answer(chunk)
+            for chunk in split_text(reply, 3500):
+                try:
+                    await message.answer(
+                        md_to_telegram_html(chunk), parse_mode=ParseMode.HTML
+                    )
+                except Exception:
+                    # Резерв: при ошибке разметки отправка простым текстом
+                    await message.answer(chunk, parse_mode=None)
 
     def build_dp() -> Dispatcher:
         dp = Dispatcher()
