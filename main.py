@@ -154,20 +154,13 @@ def run_bot() -> None:
     async def cmd_start(message: Message):
         await message.answer(
             "Здравствуйте! CheckDoc на связи.\n"
-            "Опишите симптомы или задайте вопрос.\n"
-            "Команды: /new – новый диалог, /ping, /diag."
+            "Опишите симптомы или задайте вопрос."
         )
 
     async def cmd_new(message: Message):
         last_response.pop(message.chat.id, None)
         await message.answer("Контекст очищен. Можно начинать новый диалог.")
 
-    async def cmd_ping(message: Message):
-        await message.answer("pong")
-
-    async def cmd_diag(message: Message):
-        mode = f"prompt {cfg['prompt_id']}" if cfg["prompt_id"] else f"model {cfg['model']}"
-        await message.answer(f"Бот активен. Режим: {mode}.")
 
     async def keep_typing(bot: Bot, chat_id: int):
         while True:
@@ -195,7 +188,7 @@ def run_bot() -> None:
             except (openai.BadRequestError, openai.NotFoundError) as e:
                 # Сброс контекста: старый response_id мог устареть или быть недоступен
                 last_response.pop(chat_id, None)
-                logger.error("Ошибка запроса к OpenAI (контекст сброшен): %r", e)
+                logger.error("Ошибка запроса (контекст сброшен): %r", e)
                 reply = "Ошибка запроса. Контекст сброшен, повторите вопрос."
             except Exception as e:
                 logger.error("Ошибка в Telegram-боте: %r", e)
@@ -210,8 +203,6 @@ def run_bot() -> None:
         dp = Dispatcher()
         dp.message.register(cmd_start, CommandStart())
         dp.message.register(cmd_new, Command("new"))
-        dp.message.register(cmd_ping, Command("ping"))
-        dp.message.register(cmd_diag, Command("diag"))
         dp.message.register(handle_text, F.text)
         return dp
 
